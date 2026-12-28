@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import net from "node:net";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { createApplication } from "./index.js";
@@ -183,4 +184,23 @@ test("/roster.json lists the originals and the staged custom fighters", async (t
   assert.deepEqual(body.custom.map((c) => [c.name, c.base, c.page]), [["A Person", "Mario", 1], ["B Person", "Fox", 1]]);
   delete process.env.SMASH_ROSTER_JSON;
   assert.deepEqual((await (await fetch(`${ctx.origin}/roster.json`)).json()).custom, []);
+});
+
+function rawRequest(port, text) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1", () => socket.write(text));
+    let data = "";
+    socket.on("data", (chunk) => { data += chunk; });
+    socket.on("end", () => resolve(data));
+    socket.on("close", () => resolve(data));
+    socket.on("error", reject);
+  });
+}
+
+test("a malformed request path gets 400 and the server keeps serving", async (t) => {
+  const ctx = await setup(); t.after(ctx.close);
+  const port = ctx.app.server.address().port;
+  const reply = await rawRequest(port, "GET // HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+  assert.match(reply, /^HTTP\/1\.1 400 /);
+  assert.equal((await fetch(`${ctx.origin}/healthz`)).status, 200);
 });
