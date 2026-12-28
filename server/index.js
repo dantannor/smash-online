@@ -17,6 +17,7 @@ const DEBUG_WS = process.env.SMASH_DEBUG === "1";
 const hash = (token) => createHash("sha256").update(token).digest();
 const token = () => randomBytes(32).toString("base64url");
 const json = (res, status, data) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
+const text = (res, status, body) => { res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", connection: "close" }); res.end(body); };
 
 export function createApplication({ now = Date.now } = {}) {
   const rooms = new Map();
@@ -28,8 +29,9 @@ export function createApplication({ now = Date.now } = {}) {
       rooms.delete(id);
     }
   }
-  const server = createHttpServer(async (req, res) => {
-    const url = new URL(req.url, "http://localhost");
+  const handle = async (req, res) => {
+    let url;
+    try { url = new URL(req.url, "http://localhost"); } catch { return text(res, 400, "Bad Request"); }
     if (req.method === "GET" && url.pathname === "/healthz") return json(res, 200, { status: "ok" });
     if (req.method === "GET" && url.pathname === "/roster.json") { // the cloud host page forwards this list to guests for the fighter finder
       let custom = [];
@@ -76,6 +78,12 @@ export function createApplication({ now = Date.now } = {}) {
       } catch { return json(res, 400, { error: { code: "BAD_REQUEST", message: "Expected a JSON body" } }); }
     }
     return serveStatic(req, res, url.pathname);
+  };
+  const server = createHttpServer((req, res) => {
+    handle(req, res).catch((error) => {
+      console.error("request failed", error);
+      if (!res.headersSent) text(res, 500, "Internal Server Error"); else res.destroy();
+    });
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
   server.on("upgrade", (req, socket, head) => {
